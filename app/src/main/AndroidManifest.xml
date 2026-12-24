@@ -2,14 +2,19 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <uses-permission android:name="android.permission.RECORD_AUDIO" /> 
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- Android 13+: needed to show the recording notification and its controls -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Scheduled recording: exact alarms and re-arming schedules after reboot -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
         android:allowBackup="true"
@@ -35,7 +40,9 @@
         <activity
             android:name=".RecordingActivity"
             android:exported="false"
-            android:launchMode="singleTop" />
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true" />
         <activity
             android:name=".QuickSetupActivity"
             android:exported="false" />
@@ -87,7 +94,12 @@
 
         <receiver
             android:name=".ScheduleReceiver"
-            android:exported="false" />
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.audiorecorderpro.SCHEDULE_FIRE" />
+                <action android:name="com.example.audiorecorderpro.SCHEDULE_AUTO_STOP" />
+            </intent-filter>
+        </receiver>
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
@@ -101,6 +113,11 @@
             android:name=".AudioRecordingService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <service
+            android:name=".ScheduleBridgeService"
+            android:exported="false"
+            android:foregroundServiceType="shortService|dataSync" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
