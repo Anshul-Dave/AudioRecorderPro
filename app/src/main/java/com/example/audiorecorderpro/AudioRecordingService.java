@@ -1,10 +1,12 @@
 package com.example.audiorecorderpro;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
@@ -15,6 +17,7 @@ import android.os.Environment;
 import android.os.IBinder;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 
 import java.io.File;
 import java.io.IOException;
@@ -26,6 +29,92 @@ public class AudioRecordingService extends Service {
 
     /** True while this service instance is alive. Used to detect interrupted recordings. */
     static volatile boolean running = false;
+    static volatile AudioRecordingService activeInstance = null;
+
+    private PowerManager.WakeLock wakeLock;
+    private long currentRunId = 0L;
+
+    static void stopFromReceiver(Context context) {
+        if (activeInstance != null) {
+            new Handler(Looper.getMainLooper()).post(() -> {
+                if (activeInstance != null && activeInstance.isRecording) {
+                    activeInstance.stopAndSaveCurrentRecording();
+                    activeInstance.saveRecordingState(false);
+                    activeInstance.clearRecordingTime();
+                    activeInstance.sendRecordingStatus();
+                    activeInstance.stopForeground(STOP_FOREGROUND_REMOVE);
+                    activeInstance.stopSelf();
+                }
+            });
+        }
+    }
+
+    private void acquireWakeLock() {
+        if (wakeLock == null) {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AudioRecorderPro:RecordingWakeLock");
+                wakeLock.setReferenceCounted(false);
+            }
+        }
+        if (wakeLock != null && !wakeLock.isHeld()) {
+            wakeLock.acquire(6 * 60 * 60 * 1000L); // up to 6 hours
+        }
+    }
+
+    private void releaseWakeLock() {
+        if (wakeLock != null && wakeLock.isHeld()) {
+            try {
+                wakeLock.release();
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    private void scheduleAutoStopAlarm(long remainingMillis) {
+        cancelAutoStopAlarm();
+        if (remainingMillis <= 0) {
+            return;
+        }
+        AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+        if (am == null) {
+            return;
+        }
+        long triggerAt = System.currentTimeMillis() + remainingMillis;
+        Intent intent = new Intent(this, ScheduleReceiver.class);
+        intent.setAction(ScheduleStore.ACTION_AUTO_STOP);
+        PendingIntent pi = PendingIntent.getBroadcast(
+                this,
+                777,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            } else {
+                am.setExact(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            }
+        } catch (SecurityException e) {
+            am.set(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+        }
+    }
+
+    private void cancelAutoStopAlarm() {
+        AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+        if (am == null) {
+            return;
+        }
+        Intent intent = new Intent(this, ScheduleReceiver.class);
+        intent.setAction(ScheduleStore.ACTION_AUTO_STOP);
+        PendingIntent pi = PendingIntent.getBroadcast(
+                this,
+                777,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        am.cancel(pi);
+    }
 
     public static final String ACTION_START_RECORDING = "ACTION_START_RECORDING";
     public static final String ACTION_PAUSE_RECORDING = "ACTION_PAUSE_RECORDING";
@@ -92,14 +181,23 @@ public class AudioRecordingService extends Service {
                     break;
                 }
 
+                int limit = intent.getIntExtra("scheduleMinutes", 0);
+                long runId = intent.getLongExtra("scheduleRunId", 0L);
                 {
                     SharedPreferences startPrefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-                    int limit = intent.hasExtra("scheduleMinutes")
-                            ? intent.getIntExtra("scheduleMinutes", 0)
-                            : startPrefs.getInt("autoStopMinutes", 0);
+                    if (limit <= 0) {
+                        limit = startPrefs.getInt("activeLimitMinutes", 0);
+                    }
+                    if (limit <= 0) {
+                        limit = startPrefs.getInt("autoStopMinutes", 0);
+                    }
+                    if (runId <= 0) {
+                        runId = startPrefs.getLong("activeRunId", 0L);
+                    }
+                    currentRunId = runId;
                     startPrefs.edit()
                             .putInt("activeLimitMinutes", limit)
-                            .putLong("activeRunId", intent.getLongExtra("scheduleRunId", 0L))
+                            .putLong("activeRunId", runId)
                             .apply();
                 }
 
@@ -109,6 +207,10 @@ public class AudioRecordingService extends Service {
                 }
 
                 if (startAudioRecording()) {
+                    acquireWakeLock();
+                    if (limit > 0) {
+                        scheduleAutoStopAlarm(limit * 60_000L);
+                    }
                     sendRecordingStatus();
                     scheduleAutoStopCheck();
                 } else {
@@ -194,6 +296,10 @@ public class AudioRecordingService extends Service {
             ScheduleStore.failRun(this, runId, reason, null);
         }
         sendMessage(reason);
+        p.edit()
+                .putBoolean("pendingScheduleStart", false)
+                .remove("pendingScheduleStartedAt")
+                .apply();
         saveRecordingState(false);
         clearRecordingTime();
         try {
@@ -421,6 +527,7 @@ public class AudioRecordingService extends Service {
 
             mediaRecorder.pause();
             isPaused = true;
+            cancelAutoStopAlarm();
 
             getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                     .edit()
@@ -468,6 +575,16 @@ public class AudioRecordingService extends Service {
                     .remove("pauseStartTime")
                     .apply();
 
+            int limit = RecorderUtils.activeLimitMinutes(preferences);
+            if (limit > 0) {
+                long start = preferences.getLong("recordingStartTime", 0L);
+                long elapsed = start > 0 ? System.currentTimeMillis() - start - pausedDuration : 0L;
+                long remaining = limit * 60_000L - elapsed;
+                if (remaining > 0) {
+                    scheduleAutoStopAlarm(remaining);
+                }
+            }
+
             sendRecordingStatus();
             updateNotification();
 
@@ -478,6 +595,8 @@ public class AudioRecordingService extends Service {
 
     private boolean stopAndSaveCurrentRecording() {
         autoStopHandler.removeCallbacks(autoStopRunnable);
+        cancelAutoStopAlarm();
+        releaseWakeLock();
 
         if (mediaRecorder == null || !isRecording) {
             releaseRecorder();
@@ -525,7 +644,8 @@ public class AudioRecordingService extends Service {
             RecorderUtils.setQuality(this, new File(completedPath),
                     sp.getString("recordingQuality", "MEDIUM"));
         }
-        long runId = sp.getLong("activeRunId", 0L);
+        long runId = currentRunId > 0 ? currentRunId : sp.getLong("activeRunId", 0L);
+        currentRunId = 0L;
         if (runId > 0) {
             if (saved) {
                 ScheduleStore.completeRun(this, runId, completedPath);
@@ -554,6 +674,7 @@ public class AudioRecordingService extends Service {
 
             mediaRecorder = null;
         }
+        releaseWakeLock();
     }
 
     private void saveRecordingState(boolean recording) {
@@ -574,6 +695,8 @@ public class AudioRecordingService extends Service {
                 .remove("currentRecordingPath")
                 .remove("activeLimitMinutes")
                 .remove("activeRunId")
+                .remove("pendingScheduleStart")
+                .remove("pendingScheduleStartedAt")
                 .putLong("pausedDuration", 0)
                 .apply();
     }
@@ -616,12 +739,14 @@ public class AudioRecordingService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        activeInstance = this;
         running = true;
     }
 
     @Override
     public void onDestroy() {
         autoStopHandler.removeCallbacks(autoStopRunnable);
+        cancelAutoStopAlarm();
 
         if (isRecording) {
             stopAndSaveCurrentRecording();
@@ -631,6 +756,8 @@ public class AudioRecordingService extends Service {
 
         saveRecordingState(false);
         clearRecordingTime();
+        releaseWakeLock();
+        activeInstance = null;
         running = false;
 
         super.onDestroy();
