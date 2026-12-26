@@ -28,7 +28,7 @@ public class ScheduleEditActivity extends AppCompatActivity {
 
     static final String EXTRA_PLAN_ID = "extra_plan_id";
     static final String EXTRA_NAME = "extra_name";
-    static final int[] DURATIONS = {5, 15, 30, 45, 60, 90, 120, 180, 240};
+    static final int[] DURATIONS = {1, 2, 5, 10, 15, 30, 45, 60, 90, 120, 180, 240};
 
     private TextInputLayout tilName;
     private EditText etName;
@@ -132,7 +132,12 @@ public class ScheduleEditActivity extends AppCompatActivity {
                 return i;
             }
         }
-        return 2;
+        for (int i = 0; i < DURATIONS.length; i++) {
+            if (DURATIONS[i] == 30) {
+                return i;
+            }
+        }
+        return 0;
     }
 
     private void showDateTime() {
