@@ -253,7 +253,7 @@ final class RecorderUtils {
         if (minutes > 60) {
             return (minutes / 60) + " h " + (minutes % 60) + " min";
         }
-        return minutes + " minutes";
+        return minutes + (minutes == 1 ? " minute" : " minutes");
     }
 
     // ---------- favourites ----------
