@@ -4,6 +4,7 @@ import android.animation.Animator;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
+import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -16,6 +17,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.view.WindowManager;
 import android.view.animation.LinearInterpolator;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -95,6 +97,23 @@ public class RecordingActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+            KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+            if (km != null) {
+                km.requestDismissKeyguard(this, null);
+            }
+        } else {
+            getWindow().addFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED |
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON |
+                    WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+            );
+        }
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
         setContentView(R.layout.activity_recording);
         UiUtil.setupTopBar(this, "Recording in Progress",
                 RecorderUtils.prefs(this).getLong("activeRunId", 0L) > 0 ? "Scheduled Recording" : "Live Session");
@@ -122,6 +141,8 @@ public class RecordingActivity extends AppCompatActivity {
             registerReceiver(receiver, filter);
         }
         receiverRegistered = true;
+
+        checkScheduledStart(getIntent());
 
         btnPauseResume.setOnClickListener(v -> {
             if (finalizing) {
@@ -153,6 +174,70 @@ public class RecordingActivity extends AppCompatActivity {
                     .setNegativeButton("Cancel", null)
                     .show();
         });
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        checkScheduledStart(intent);
+    }
+
+    private void checkScheduledStart(Intent intent) {
+        SharedPreferences p = RecorderUtils.prefs(this);
+        boolean extraStart = intent != null && intent.getBooleanExtra("extra_schedule_auto_start", false);
+        boolean pending = p.getBoolean("pendingScheduleStart", false);
+
+        // Guard: discard a pendingScheduleStart that is older than 5 minutes
+        // (the alarm fired but we're opening the app well after the scheduled time).
+        if (pending && !extraStart) {
+            long startedAt = p.getLong("pendingScheduleStartedAt", 0L);
+            if (startedAt > 0 && System.currentTimeMillis() - startedAt > 5 * 60 * 1000L) {
+                // Too old — clear the stale state so we don't record at the wrong time.
+                p.edit()
+                        .putBoolean("pendingScheduleStart", false)
+                        .remove("pendingScheduleStartedAt")
+                        .remove("activeRunId")
+                        .remove("activeLimitMinutes")
+                        .apply();
+                pending = false;
+            }
+        }
+
+        if (!extraStart && !pending) {
+            // Nothing to auto-start.
+            return;
+        }
+
+        // If the service is already recording, nothing to do.
+        if (p.getBoolean("isRecording", false) && AudioRecordingService.running) {
+            return;
+        }
+
+        long runId = intent != null ? intent.getLongExtra("scheduleRunId", 0L) : 0L;
+        if (runId <= 0) {
+            runId = p.getLong("activeRunId", 0L);
+        }
+        int minutes = intent != null ? intent.getIntExtra("scheduleMinutes", 0) : 0;
+        if (minutes <= 0) {
+            minutes = p.getInt("activeLimitMinutes", 0);
+        }
+
+        p.edit().putBoolean("pendingScheduleStart", false).apply();
+        Intent service = new Intent(this, AudioRecordingService.class);
+        service.setAction(AudioRecordingService.ACTION_START_RECORDING);
+        service.putExtra("scheduleRunId", runId);
+        service.putExtra("scheduleMinutes", minutes);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(service);
+            } else {
+                startService(service);
+            }
+        } catch (RuntimeException e) {
+            Toast.makeText(this, "Could not start scheduled recording: " + e.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     private void sendToService(String action) {
@@ -297,11 +382,17 @@ public class RecordingActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         visible = true;
+        checkScheduledStart(getIntent());
         SharedPreferences p = RecorderUtils.prefs(this);
         if (p.getBoolean("isRecording", false)) {
             applyState(p.getBoolean("isPaused", false));
             handler.removeCallbacks(tick);
             handler.postDelayed(tick, 1000);
+        } else if (p.getBoolean("pendingScheduleStart", false) || p.getLong("activeRunId", 0L) > 0) {
+            // Service is starting up, wait for status broadcast without closing
+            tvStatusBadge.setText("Starting...");
+            refreshInfo();
+            refreshTimes();
         } else {
             handleStopped();
         }
