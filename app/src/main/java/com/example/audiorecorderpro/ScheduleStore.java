@@ -41,6 +41,7 @@ final class ScheduleStore {
     static final String ST_CANCELLED = "cancelled";
 
     static final String ACTION_FIRE = "com.example.audiorecorderpro.SCHEDULE_FIRE";
+    static final String ACTION_AUTO_STOP = "com.example.audiorecorderpro.SCHEDULE_AUTO_STOP";
     private static final String KEY_PLANS = "schedulePlans";
     private static final String KEY_RUNS = "scheduleRuns";
     private static final String KEY_COUNTER = "scheduleIdCounter";
@@ -294,6 +295,8 @@ final class ScheduleStore {
 
     static synchronized void completeRun(Context c, long runId, String path) {
         updateRun(c, runId, ST_COMPLETED, "", path);
+        Run r = getRun(c, runId);
+        notifyComplete(c, r);
     }
 
     static synchronized void failRun(Context c, long runId, String reason, String partialPath) {
@@ -362,14 +365,34 @@ final class ScheduleStore {
     /** Marks plans whose time has passed without a start as missed. */
     static synchronized void sweepMissed(Context c) {
         long now = System.currentTimeMillis();
-        // Inexact alarms can be delayed by Doze, so give them much longer before calling it missed.
-        long grace = canScheduleExact(c) ? MISSED_GRACE_MS : 15 * 60 * 1000L;
-        for (Plan p : plans(c)) {
-            if (p.active && p.startMillis < now - grace) {
-                Run r = addRun(c, p, ST_MISSED,
+        long grace = canScheduleExact(c) ? 10 * 60 * 1000L : 20 * 60 * 1000L;
+        SharedPreferences p = prefs(c);
+        long activeRunId = p.getLong("activeRunId", 0L);
+        boolean isRecording = p.getBoolean("isRecording", false);
+        // Build a set of planIds that already have an in-progress ST_RECORDING run,
+        // so we don't double-count them as missed while the service is still starting.
+        java.util.Set<Long> planIdsRecording = new java.util.HashSet<>();
+        for (Run r : runs(c)) {
+            if (ST_RECORDING.equals(r.status)) {
+                planIdsRecording.add(r.planId);
+            }
+        }
+        for (Plan plan : plans(c)) {
+            if (plan.active && plan.startMillis < now - grace) {
+                // Skip if this plan has an active recording run (service may still be starting up).
+                if (planIdsRecording.contains(plan.id)) {
+                    continue;
+                }
+                if (isRecording && activeRunId > 0) {
+                    Run r = getRun(c, activeRunId);
+                    if (r != null && r.planId == plan.id) {
+                        continue;
+                    }
+                }
+                Run r = addRun(c, plan, ST_MISSED,
                         "The recording did not start at the scheduled time. The phone may have been "
                                 + "off or Android may have delayed the alarm.", null, false);
-                advanceOrDeactivate(c, p.id);
+                advanceOrDeactivate(c, plan.id);
                 notifyIssue(c, r);
             }
         }
@@ -402,6 +425,8 @@ final class ScheduleStore {
                 .remove("currentRecordingPath")
                 .remove("activeLimitMinutes")
                 .remove("activeRunId")
+                .remove("pendingScheduleStart")
+                .remove("pendingScheduleStartedAt")
                 .putLong("pausedDuration", 0)
                 .apply();
         String reason = "The recording was interrupted before it could be saved "
@@ -444,6 +469,19 @@ final class ScheduleStore {
             return;
         }
         PendingIntent pi = alarmIntent(c, plan.id);
+
+        // setAlarmClock is prioritized: it wakes device from Doze, isn't blocked by Android 14 exact alarm policy, and allows background activity start
+        try {
+            Intent showIntent = new Intent(c, ScheduledActivity.class);
+            PendingIntent showPi = PendingIntent.getActivity(c, (int) plan.id, showIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(plan.startMillis, showPi);
+            am.setAlarmClock(info, pi);
+            return;
+        } catch (SecurityException | NoSuchMethodError ignored) {
+            // fall back below
+        }
+
         try {
             if (canScheduleExact(c)) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, plan.startMillis, pi);
@@ -463,6 +501,48 @@ final class ScheduleStore {
     }
 
     // ------------------------------------------------------ notifications
+
+    private static void notifyComplete(Context c, Run run) {
+        if (run == null || !RecorderUtils.hasNotificationPermission(c)) {
+            return;
+        }
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(ALERT_CHANNEL,
+                    "Scheduled recording alerts", NotificationManager.IMPORTANCE_HIGH);
+            channel.setDescription("Alerts for scheduled recordings");
+            channel.enableVibration(true);
+            nm.createNotificationChannel(channel);
+        }
+        Intent open;
+        if (run.path != null && new File(run.path).exists()) {
+            open = new Intent(c, NowPlayingActivity.class);
+            open.putExtra(NowPlayingActivity.EXTRA_PATH, run.path);
+        } else {
+            open = new Intent(c, ScheduledActivity.class);
+        }
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pi = PendingIntent.getActivity(c, (int) (20000 + run.id), open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Notification.Builder builder;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder = new Notification.Builder(c, ALERT_CHANNEL);
+        } else {
+            builder = new Notification.Builder(c);
+        }
+        Notification n = builder
+                .setSmallIcon(R.drawable.ic_mic)
+                .setContentTitle("Scheduled recording saved")
+                .setContentText(run.name + " was recorded and saved successfully. Tap to listen.")
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build();
+        nm.notify((int) (20000 + run.id), n);
+    }
 
     private static void notifyIssue(Context c, Run run) {
         if (run == null || !RecorderUtils.hasNotificationPermission(c)) {
