@@ -146,12 +146,12 @@ public class RecordingLibraryActivity extends AppCompatActivity {
         File directory = getRecordingsDirectory();
 
         if (directory == null) {
-            showEmptyState("Storage ઉપલબ્ધ નથી.");
+            showEmptyState("Storage is not available.");
             return;
         }
 
         if (!directory.exists() && !directory.mkdirs()) {
-            showEmptyState("Recording Folder બનાવી શકાયો નથી.");
+            showEmptyState("Could not create the recordings folder.");
             return;
         }
 
@@ -161,7 +161,7 @@ public class RecordingLibraryActivity extends AppCompatActivity {
 
         if (files == null || files.length == 0) {
             showEmptyState(
-                    "હજુ કોઈ Recording નથી.\nપહેલાં Audio Record કરો."
+                    "No recordings yet.\nRecord audio first."
             );
             return;
         }
@@ -480,7 +480,7 @@ public class RecordingLibraryActivity extends AppCompatActivity {
 
                 Toast.makeText(
                         this,
-                        "Audio ચલાવી શકાયું નથી.",
+                        "Could not play audio.",
                         Toast.LENGTH_SHORT
                 ).show();
 
@@ -497,7 +497,7 @@ public class RecordingLibraryActivity extends AppCompatActivity {
 
             Toast.makeText(
                     this,
-                    "Audio ખોલવામાં Error આવ્યો.",
+                    "Error opening audio.",
                     Toast.LENGTH_SHORT
             ).show();
         }
@@ -535,7 +535,7 @@ public class RecordingLibraryActivity extends AppCompatActivity {
 
             Toast.makeText(
                     this,
-                    "Player ફરી શરૂ કરી શકાયો નથી.",
+                    "Could not resume player.",
                     Toast.LENGTH_SHORT
             ).show();
         }
@@ -609,7 +609,7 @@ public class RecordingLibraryActivity extends AppCompatActivity {
 
                         Toast.makeText(
                                 this,
-                                "યોગ્ય નામ લખો.",
+                                "Enter a valid name.",
                                 Toast.LENGTH_SHORT
                         ).show();
 
@@ -626,7 +626,7 @@ public class RecordingLibraryActivity extends AppCompatActivity {
 
                         Toast.makeText(
                                 this,
-                                "આ નામની ફાઇલ પહેલેથી છે.",
+                                "A file with this name already exists.",
                                 Toast.LENGTH_SHORT
                         ).show();
 
@@ -643,7 +643,7 @@ public class RecordingLibraryActivity extends AppCompatActivity {
 
                         Toast.makeText(
                                 this,
-                                "Recording Rename થઈ.",
+                                "Recording renamed.",
                                 Toast.LENGTH_SHORT
                         ).show();
 
@@ -653,7 +653,7 @@ public class RecordingLibraryActivity extends AppCompatActivity {
 
                         Toast.makeText(
                                 this,
-                                "Rename કરવામાં નિષ્ફળતા.",
+                                "Failed to rename recording.",
                                 Toast.LENGTH_SHORT
                         ).show();
                     }
@@ -666,7 +666,7 @@ public class RecordingLibraryActivity extends AppCompatActivity {
         new AlertDialog.Builder(this)
                 .setTitle("Delete Recording?")
                 .setMessage(
-                        "શું તમે આ Recording કાયમ માટે Delete કરવા માંગો છો?\n\n"
+                        "Are you sure you want to permanently delete this recording?\n\n"
                                 + file.getName()
                 )
                 .setNegativeButton("Cancel", null)
@@ -682,7 +682,7 @@ public class RecordingLibraryActivity extends AppCompatActivity {
 
                         Toast.makeText(
                                 this,
-                                "Recording Delete થઈ.",
+                                "Recording deleted.",
                                 Toast.LENGTH_SHORT
                         ).show();
 
@@ -692,7 +692,7 @@ public class RecordingLibraryActivity extends AppCompatActivity {
 
                         Toast.makeText(
                                 this,
-                                "Delete કરવામાં નિષ્ફળતા.",
+                                "Failed to delete recording.",
                                 Toast.LENGTH_SHORT
                         ).show();
                     }
@@ -706,7 +706,7 @@ public class RecordingLibraryActivity extends AppCompatActivity {
 
             Toast.makeText(
                     this,
-                    "Recording File મળી નથી.",
+                    "Recording file not found.",
                     Toast.LENGTH_SHORT
             ).show();
 
@@ -735,7 +735,7 @@ public class RecordingLibraryActivity extends AppCompatActivity {
 
             Toast.makeText(
                     this,
-                    "FileProvider configuration ચેક કરો.",
+                    "Check FileProvider configuration.",
                     Toast.LENGTH_LONG
             ).show();
         }
