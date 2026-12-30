@@ -84,9 +84,12 @@ final class AppLock {
         if (!isEnabled(activity) || unlocked) {
             return true;
         }
-        Intent next = new Intent(activity.getIntent());
+        // Build a clean intent for the destination so we don't carry launcher flags.
+        Intent next = new Intent(activity, activity.getClass());
+        next.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         Intent lock = new Intent(activity, LockActivity.class);
         lock.putExtra(LockActivity.EXTRA_NEXT, next);
+        lock.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         activity.startActivity(lock);
         activity.finish();
         return false;
