@@ -147,17 +147,6 @@ cd AudioRecorderPro
 
 ---
 
-## 🤝 Contributing
-
-```bash
-git checkout -b feature/FeatureName
-git commit -m "Add: FeatureName"
-git push origin feature/FeatureName
-# Then open a Pull Request
-```
-
----
-
 <div align="center">
 
 ## 👨‍💻 Developer
